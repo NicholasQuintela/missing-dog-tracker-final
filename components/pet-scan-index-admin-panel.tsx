@@ -94,7 +94,7 @@ export function PetScanIndexAdminPanel() {
       <div className="rounded-xl bg-primary/10 p-2 text-primary"><BrainCircuit className="size-5"/></div>
       <div className="min-w-0 flex-1">
         <h2 className="text-lg font-bold">Scan a Pet · Photo Index</h2>
-        <p className="mt-1 text-sm text-muted-foreground">Run the AI once on active Missing Pet reports and Pet Sightings. Their private numerical embeddings are saved in Supabase and reused for every visitor’s scan.</p>
+        <p className="mt-1 text-sm text-muted-foreground">Manually index older or missed active Missing Pet reports and Pet Sightings. New photos are also indexed automatically the next time someone requests a Scan a Pet.</p>
       </div>
     </div>
     {stats && <div className="mt-4 grid grid-cols-3 gap-2">
@@ -113,6 +113,6 @@ export function PetScanIndexAdminPanel() {
       <Button onClick={() => void runIndexing()} disabled={running}><Play className="size-4"/>{running ? "Indexing photos…" : "Scan all reported photos"}</Button>
       <Button variant="outline" onClick={() => void refreshStatus()} disabled={running}><RefreshCw className="size-4"/>Refresh status</Button>
     </div>
-    <p className="mt-3 text-xs text-muted-foreground">Run this after applying <code>SCAN-A-PET-EMBEDDINGS-STARTER.sql</code> in Supabase. It only processes photos that are not yet indexed for the current model, so it can be safely run again when new reports or sightings are added.</p>
+    <p className="mt-3 text-xs text-muted-foreground">Use this as a manual backup for older or missed photos. Normal users do not need to run or wait for the admin index: unindexed photos are picked up during their next Scan a Pet request. Apply both <code>SCAN-A-PET-EMBEDDINGS-STARTER.sql</code> and <code>SCAN-A-PET-LAZY-INDEXING-MIGRATION.sql</code> in Supabase.</p>
   </section>
 }

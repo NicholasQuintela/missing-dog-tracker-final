@@ -13,17 +13,19 @@ export async function GET() {
     if (auth.error) return NextResponse.json({ error: auth.error }, { status: auth.status })
     const { admin } = auth
 
-    const [reports, sightings, indexed] = await Promise.all([
+    const [reports, sightings, indexed, activeClaims] = await Promise.all([
       fetchAllRows<ReportRow>(admin.from("missing_dogs").select("id,name,photo_url,photo_path,region,city,barangay,created_at,owner_id").eq("status", "active").order("created_at", { ascending: true })),
       fetchAllRows<ReportRow>(admin.from("sightings").select("id,title,description,photo_url,photo_path,region,city,barangay,seen_at,created_at,reporter_id").eq("status", "active").order("created_at", { ascending: true })),
       fetchAllRows<{ source_type: string; source_id: string }>(admin.from("pet_scan_embeddings").select("source_type,source_id").eq("model_version", PET_SCAN_MODEL_VERSION)),
+      fetchAllRows<{ source_type: string; source_id: string }>(admin.from("pet_scan_index_claims").select("source_type,source_id").gt("expires_at", new Date().toISOString())),
     ])
 
     const indexedKeys = new Set(indexed.map((item) => `${item.source_type}:${item.source_id}`))
+    const claimedKeys = new Set(activeClaims.map((item) => `${item.source_type}:${item.source_id}`))
     const pending = [
       ...reports.filter((row) => row.photo_url || row.photo_path).map((row) => ({ id: row.id, type: "missing_report" as const, title: row.name || "Missing pet", photo_url: row.photo_url, photo_path: row.photo_path || null })),
       ...sightings.filter((row) => row.photo_url || row.photo_path).map((row) => ({ id: row.id, type: "sighting" as const, title: row.title || "Pet sighting", photo_url: row.photo_url, photo_path: row.photo_path || null })),
-    ].filter((row) => !indexedKeys.has(`${row.type}:${row.id}`))
+    ].filter((row) => !indexedKeys.has(`${row.type}:${row.id}`) && !claimedKeys.has(`${row.type}:${row.id}`))
 
     return NextResponse.json({
       modelVersion: PET_SCAN_MODEL_VERSION,

@@ -91,7 +91,55 @@ export function ScanAPet() {
       setStatus("Analyzing your photo on this device…")
       const uploadedEmbedding = await createPetEmbedding(session, photo)
 
-      setStatus("Searching the preprocessed Missing Pet reports and Pet Sightings…")
+      let newlyIndexed = 0
+      let unavailable = 0
+      let processed = 0
+      setStatus("Checking for newly submitted pet photos…")
+      while (true) {
+        const claimResponse = await fetch("/api/public/scan-index-pending", { cache: "no-store" })
+        const claimPayload = await claimResponse.json().catch(() => ({})) as {
+          claimToken?: string
+          pending?: Array<{ source_id: string; source_type: "missing_report" | "sighting"; title: string; photo_url: string | null; photo_path: string | null }>
+          error?: string
+        }
+        if (!claimResponse.ok) throw new Error(claimPayload.error || "Unable to check for newly submitted pet photos.")
+        const pending = claimPayload.pending || []
+        if (!pending.length) break
+        if (!claimPayload.claimToken) throw new Error("The photo-index service did not provide a processing claim.")
+
+        const embeddings: Array<{ id: string; type: "missing_report" | "sighting"; embedding: number[] }> = []
+        for (const candidate of pending) {
+          try {
+            const photoResponse = await fetch(publicPhotoSrc(candidate.photo_url, candidate.photo_path), { cache: "force-cache" })
+            if (!photoResponse.ok) throw new Error("Photo unavailable")
+            const blob = await photoResponse.blob()
+            if (!blob.type.startsWith("image/")) throw new Error("Not an image")
+            const embedding = await createPetEmbedding(session, blob)
+            embeddings.push({ id: candidate.source_id, type: candidate.source_type, embedding })
+          } catch {
+            unavailable++
+          }
+          processed++
+          setStatus(`Indexing new report photos: ${processed} processed · ${newlyIndexed} saved · ${unavailable} unavailable…`)
+        }
+
+        if (embeddings.length) {
+          const saveResponse = await fetch("/api/public/scan-index-save", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ claimToken: claimPayload.claimToken, embeddings }),
+          })
+          const savePayload = await saveResponse.json().catch(() => ({})) as { saved?: number; error?: string }
+          if (!saveResponse.ok) throw new Error(savePayload.error || "Unable to save newly indexed pet photos.")
+          newlyIndexed += Number(savePayload.saved || 0)
+        }
+        // Photos that could not be fetched keep a short-lived claim so this scan
+        // does not repeatedly retry the same broken image. The claim expires automatically.
+      }
+
+      setStatus(newlyIndexed
+        ? `Indexed ${newlyIndexed} newly submitted photo${newlyIndexed === 1 ? "" : "s"}${unavailable ? `; ${unavailable} unavailable` : ""}. Searching all available indexed photos…`
+        : "Searching all available indexed Missing Pet reports and Pet Sightings…")
       const searchResponse = await fetch("/api/public/scan-search", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -108,7 +156,7 @@ export function ScanAPet() {
       }))
       found.sort((a, b) => b.similarity - a.similarity)
       setMatches(found.slice(0, 10))
-      setStatus(`Scan complete. Compared your photo against ${found.length} preprocessed report and sighting photos.`)
+      setStatus(`Scan complete. ${newlyIndexed ? `Indexed ${newlyIndexed} new photo${newlyIndexed === 1 ? "" : "s"}. ` : ""}Showing the closest available matches${unavailable ? ` (${unavailable} photos could not be processed)` : ""}.`)
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "The scan failed. Please try again.")
       setStatus("")
@@ -123,17 +171,17 @@ export function ScanAPet() {
       <div className="mb-3 flex items-center gap-2 text-sm font-medium"><BrainCircuit className="size-5" />Scan a Pet</div>
       <h1 className="text-2xl font-bold tracking-tight sm:text-3xl">Find similar pets on Pet Alert PH</h1>
       <p className="mt-2 text-muted-foreground">Upload one photo. We'll compare it with active Missing Pet reports and Pet Sightings and show the closest visual matches.</p>
-      <div className="mt-4 flex items-start gap-2 rounded-xl bg-muted p-3 text-sm"><ShieldCheck className="mt-0.5 size-4 shrink-0" /><span>Your uploaded photo is analyzed on your device; only its numerical AI embedding is sent for matching, not the photo itself. Reported and sighted pet photos are preprocessed by an administrator and stored as private numerical embeddings, so they do not need to be downloaded and analyzed again for every scan. The AI model is downloaded when first needed (about 89 MB). Your browser may temporarily cache it for up to 30 days; browser storage cleanup or user settings can remove it sooner, in which case it will be downloaded again. The model is not permanently installed in the app.</span></div>
+      <div className="mt-4 flex items-start gap-2 rounded-xl bg-muted p-3 text-sm"><ShieldCheck className="mt-0.5 size-4 shrink-0" /><span>Your uploaded photo is analyzed on your device; only its numerical AI embedding is sent for matching, not the photo itself. If new public report or sighting photos have not been indexed yet, your browser downloads and analyzes them once, then saves only their numerical embeddings privately in Supabase. Future scans reuse those embeddings. The AI model is downloaded when first needed (about 89 MB). Your browser may temporarily cache it for up to 30 days; browser storage cleanup or user settings can remove it sooner, in which case it will be downloaded again. The model is not permanently installed in the app.</span></div>
     </header>
 
     <PetPhotoPicker file={photo} onChange={(next) => { setPhoto(next); setMatches([]); setError(null); setStatus("") }} />
-    <button type="button" onClick={() => void scan()} disabled={!photo || loading} className="mt-4 flex w-full items-center justify-center gap-2 rounded-xl bg-primary px-4 py-3 font-semibold text-primary-foreground disabled:cursor-not-allowed disabled:opacity-50">{loading ? <Loader2 className="size-4 animate-spin" /> : <Search className="size-4" />}{loading ? "Searching indexed photos…" : "Scan for Similar Pets"}</button>
+    <button type="button" onClick={() => void scan()} disabled={!photo || loading} className="mt-4 flex w-full items-center justify-center gap-2 rounded-xl bg-primary px-4 py-3 font-semibold text-primary-foreground disabled:cursor-not-allowed disabled:opacity-50">{loading ? <Loader2 className="size-4 animate-spin" /> : <Search className="size-4" />}{loading ? "Preparing photos and searching…" : "Scan for Similar Pets"}</button>
     {loading && downloadProgress !== null && downloadProgress < 100 && <div className="mt-3 h-2 overflow-hidden rounded-full bg-muted"><div className="h-full bg-primary transition-all" style={{ width: `${downloadProgress}%` }} /></div>}
     {status && <p role="status" className="mt-3 text-center text-sm text-muted-foreground">{status}</p>}
     {error && <div role="alert" className="mt-4 rounded-xl border border-destructive/30 bg-destructive/5 p-3 text-sm text-destructive">{error}</div>}
     {!loading && matches.length > 0 && <section className="mt-6 space-y-3"><div><h2 className="text-xl font-bold">Possible matches</h2><p className="text-sm text-muted-foreground">Ranked by visual similarity. These are suggestions, not confirmed identities.</p></div><div className="grid gap-3 sm:grid-cols-2">{matches.map((match) => <MatchCard key={`${match.type}:${match.id}`} match={match} />)}</div></section>}
     {!loading && status.startsWith("Scan complete") && matches.length === 0 && <div className="mt-5 rounded-2xl border border-dashed p-6 text-center text-sm text-muted-foreground">No matching photos were available to display. Try a clearer pet photo or scan again later.</div>}
-    <section className="mt-6 rounded-2xl border p-4 text-sm text-muted-foreground"><h2 className="mb-2 font-semibold text-foreground">Prototype limits</h2><ul className="list-disc space-y-1 pl-5"><li>Each scan compares your photo against the available preprocessed active Missing Pet reports and Pet Sightings.</li><li>Only reports with an available photo can be compared.</li><li>This model and similarity ranking have not yet been validated for individual-pet identification. Similarity scores are not probabilities or proof that two photos show the same animal.</li><li>Results should be verified by the report owner or sighting reporter before any reunion or claim.</li><li>Only your uploaded photo is analyzed during each scan. The stored report and sighting embeddings are reused. Different angles, poses, lighting, distance, and photo quality can affect the score.</li></ul></section>
+    <section className="mt-6 rounded-2xl border p-4 text-sm text-muted-foreground"><h2 className="mb-2 font-semibold text-foreground">Prototype limits</h2><ul className="list-disc space-y-1 pl-5"><li>Each scan first indexes available active Missing Pet reports and Pet Sightings that have not yet been indexed, then compares your photo against the stored embeddings.</li><li>Only reports with an available photo can be compared.</li><li>This model and similarity ranking have not yet been validated for individual-pet identification. Similarity scores are not probabilities or proof that two photos show the same animal.</li><li>Results should be verified by the report owner or sighting reporter before any reunion or claim.</li><li>Your uploaded photo and any newly submitted, unindexed report photos are analyzed on the device requesting the scan. Stored embeddings are reused on later scans. Different angles, poses, lighting, distance, and photo quality can affect the score.</li></ul></section>
     <p className="mt-4 text-xs text-muted-foreground">Model: pet-recognition-small · ONNX · 512-dimensional embeddings · 224×224 input</p>
   </main>
 }
