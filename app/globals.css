@@ -172,3 +172,9 @@
 /* Keep Leaflet underneath app dialogs, chat and notification panels. */
 .leaflet-container { z-index: 0 !important; }
 .leaflet-pane, .leaflet-control { z-index: 10 !important; }
+
+/* Respect device safe areas and leave native browser/Android edge navigation available. */
+html, body {
+  min-height: 100%;
+  overscroll-behavior-x: auto;
+}
