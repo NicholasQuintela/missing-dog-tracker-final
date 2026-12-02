@@ -15,6 +15,39 @@ const STD = [0.229, 0.224, 0.225]
 let sharedSession: ort.InferenceSession | null = null
 let sharedModelPromise: Promise<ort.InferenceSession> | null = null
 
+const MODEL_CACHE_NAME = "pet-alert-ph-ai-model-v1"
+const MODEL_CACHE_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000
+
+async function getCachedModelResponse() {
+  let cache: Cache | null = null
+  if ("caches" in window) {
+    try {
+      cache = await window.caches.open(MODEL_CACHE_NAME)
+      const cached = await cache.match(MODEL_URL)
+      if (cached) {
+        const cachedAt = Number(cached.headers.get("x-pet-alert-cached-at") || 0)
+        if (cachedAt && Date.now() - cachedAt <= MODEL_CACHE_MAX_AGE_MS) return cached
+        await cache.delete(MODEL_URL)
+      }
+    } catch {
+      // Continue with the normal browser/network cache if Cache Storage is unavailable.
+      cache = null
+    }
+  }
+  const response = await fetch(MODEL_URL, { cache: cache ? "no-cache" : "force-cache" })
+  if (!response.ok || !cache) return response
+  try {
+    const headers = new Headers(response.headers)
+    headers.set("x-pet-alert-cached-at", String(Date.now()))
+    await cache.put(MODEL_URL, new Response(response.clone().body, {
+      status: response.status, statusText: response.statusText, headers,
+    }))
+  } catch {
+    // Storage quota or browser policy may prevent caching; use this response for this scan.
+  }
+  return response
+}
+
 async function loadModel(onProgress: (progress: number | null) => void) {
   if (sharedSession) return sharedSession
   if (sharedModelPromise) return sharedModelPromise
@@ -22,11 +55,11 @@ async function loadModel(onProgress: (progress: number | null) => void) {
     ort.env.wasm.numThreads = 1
     ort.env.wasm.proxy = false
     onProgress(0)
-    const response = await fetch(MODEL_URL, { cache: "force-cache" })
+    const response = await getCachedModelResponse()
     if (!response.ok) throw new Error(`AI model download failed (${response.status}).`)
     const total = Number(response.headers.get("content-length")) || 0
     const reader = response.body?.getReader()
-    if (!reader) throw new Error("This browser cannot stream the model download.")
+    if (!reader) throw new Error("This browser cannot stream the model. Please try another browser.")
     const chunks: Uint8Array[] = []
     let received = 0
     while (true) {
@@ -153,7 +186,7 @@ function MatchCard({ match }: { match: Match }) {
         {match.breed && <p className="text-sm text-muted-foreground">{match.breed}</p>}
         {location && <p className="mt-1 line-clamp-2 text-xs text-muted-foreground">{location}</p>}
         {date && <p className="mt-1 text-xs text-muted-foreground">{new Date(date).toLocaleDateString()}</p>}
-        <p className="mt-2 text-xs text-muted-foreground">Similarity score: {match.similarity.toFixed(3)} <span className="italic">(not a probability)</span></p>
+        <p className="mt-2 text-xs text-muted-foreground">Visual similarity: {(Math.max(0, match.similarity) * 100).toFixed(1)}% <span className="italic">(not a probability)</span></p>
       </div>
     </div>
     {match.description && <p className="px-3 pb-3 text-sm text-muted-foreground line-clamp-3">{match.description}</p>}
@@ -232,13 +265,13 @@ export function ScanAPet() {
   }
 
   const maxCandidates = 60
-  return <main className="mx-auto min-h-screen w-full max-w-4xl px-4 py-6 sm:px-6">
+  return <main className="mx-auto min-h-screen w-full max-w-4xl px-4 pb-6 pt-[calc(env(safe-area-inset-top)+1.5rem)] sm:px-6">
     <Link href="/" className="mb-5 inline-flex items-center gap-2 text-sm text-muted-foreground hover:text-foreground"><ArrowLeft className="size-4" />Back to Pet Alert PH</Link>
     <header className="mb-6 rounded-2xl border bg-card p-5 sm:p-7">
       <div className="mb-3 flex items-center gap-2 text-sm font-medium"><BrainCircuit className="size-5" />Scan a Pet</div>
       <h1 className="text-2xl font-bold tracking-tight sm:text-3xl">Find similar pets on Pet Alert PH</h1>
       <p className="mt-2 text-muted-foreground">Upload one photo. We'll compare it with active Missing Pet reports and Pet Sightings and show the closest visual matches.</p>
-      <div className="mt-4 flex items-start gap-2 rounded-xl bg-muted p-3 text-sm"><ShieldCheck className="mt-0.5 size-4 shrink-0" /><span>Your uploaded photo is processed on your device and isn't uploaded. Pet Alert PH report photos are downloaded for local comparison. The first model download is about 89 MB.</span></div>
+      <div className="mt-4 flex items-start gap-2 rounded-xl bg-muted p-3 text-sm"><ShieldCheck className="mt-0.5 size-4 shrink-0" /><span>Your uploaded photo is processed on your device and isn't uploaded. Pet Alert PH report photos are downloaded for local comparison. The AI model is downloaded when first needed (about 89 MB). Your browser may temporarily cache it for up to 30 days; browser storage cleanup or user settings can remove it sooner, in which case it will be downloaded again. The model is not permanently installed in the app.</span></div>
     </header>
 
     <PetPhotoPicker file={photo} onChange={(next) => { setPhoto(next); setMatches([]); setError(null); setStatus(""); setScannedCount(0) }} />
@@ -249,7 +282,7 @@ export function ScanAPet() {
     {error && <div role="alert" className="mt-4 rounded-xl border border-destructive/30 bg-destructive/5 p-3 text-sm text-destructive">{error}</div>}
     {!loading && matches.length > 0 && <section className="mt-6 space-y-3"><div><h2 className="text-xl font-bold">Possible matches</h2><p className="text-sm text-muted-foreground">Ranked by visual similarity. These are suggestions, not confirmed identities.</p></div><div className="grid gap-3 sm:grid-cols-2">{matches.map((match) => <MatchCard key={`${match.type}:${match.id}`} match={match} />)}</div></section>}
     {!loading && status.startsWith("Scan complete") && matches.length === 0 && <div className="mt-5 rounded-2xl border border-dashed p-6 text-center text-sm text-muted-foreground">No matching photos were available to display. Try a clearer pet photo or scan again later.</div>}
-    <section className="mt-6 rounded-2xl border p-4 text-sm text-muted-foreground"><h2 className="mb-2 font-semibold text-foreground">Prototype limits</h2><ul className="list-disc space-y-1 pl-5"><li>Each scan compares with the latest 30 active Missing Pet reports and latest 30 active Pet Sightings (up to 60 photos).</li><li>Only reports with an available photo can be compared.</li><li>This model and similarity ranking have not yet been validated for individual-pet identification. Similarity scores are not probabilities or proof that two photos show the same animal.</li><li>Results should be verified by the report owner or sighting reporter before any reunion or claim.</li><li>Inference runs on this device using single-threaded WASM CPU and may take time on older phones or computers.</li></ul></section>
+    <section className="mt-6 rounded-2xl border p-4 text-sm text-muted-foreground"><h2 className="mb-2 font-semibold text-foreground">Prototype limits</h2><ul className="list-disc space-y-1 pl-5"><li>Each scan compares with the active Missing Pet reports and Pet Sightings returned by the matching API, subject to its configured limits.</li><li>Only reports with an available photo can be compared.</li><li>This model and similarity ranking have not yet been validated for individual-pet identification. Similarity scores are not probabilities or proof that two photos show the same animal.</li><li>Results should be verified by the report owner or sighting reporter before any reunion or claim.</li><li>Inference runs in the browser on this device using single-threaded WASM CPU and may take time on older phones or computers. Different angles, poses, lighting, distance, and photo quality can affect the score.</li></ul></section>
     <p className="mt-4 text-xs text-muted-foreground">Model: {MODEL_VERSION} · ONNX · 512-dimensional embeddings · 224×224 input</p>
   </main>
 }

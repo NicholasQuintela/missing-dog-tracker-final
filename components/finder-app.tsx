@@ -228,7 +228,7 @@ export function FinderApp({ initialDogs, initialMapDogs, initialCounts, initialS
   ) : null
 
   return <div className="flex h-dvh flex-col overflow-hidden">
-    <header className="relative z-40 flex items-center justify-between gap-3 border-b bg-card/90 px-4 py-3 backdrop-blur sm:px-6">
+    <header className="relative z-40 flex items-center justify-between gap-3 border-b bg-card/90 px-4 pb-3 pt-[calc(env(safe-area-inset-top)+0.75rem)] backdrop-blur sm:px-6">
       <div className="flex min-w-0 items-center gap-2.5"><div className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-primary text-primary-foreground"><PawPrint className="size-5" /></div><div className="min-w-0"><h1 className="font-serif text-lg font-extrabold">Pet Alert PH</h1><p className="hidden text-xs text-muted-foreground sm:block">Bringing lost pets home, together</p></div></div>
       <div className="flex shrink-0 items-center gap-1.5 sm:gap-2"><span className="hidden text-xs text-muted-foreground xl:block">{totalActiveDogs} reports · {sightings.length} sightings · {totalHelpers} helping</span>
         {adminRole && <Button variant="outline" size="icon" aria-label="Admin moderation" title="Admin moderation" onClick={() => { window.location.href = "/admin/moderation" }}><ShieldCheck className="size-4" /></Button>}
