@@ -1,60 +1,39 @@
-# Scan a Pet — first website update (experimental lab)
+# Scan a Pet — model and implementation notes
 
-## What this update includes
+## Current workflow
 
-- A new local-only model experiment page at `/scan-a-pet-lab`.
-- It compares two selected images by generating embeddings in the user's browser with ONNX Runtime Web/WASM CPU.
-- Photos are not uploaded by this lab page. The ONNX model is downloaded from Hugging Face on first use (about 89.2 MB); inference happens in the browser.
-- The model version is pinned to commit `9dd4c915be29a81b116b3e30eb996c59d0e7ede0`.
-- `SCAN-A-PET-EMBEDDINGS-STARTER.sql` is a proposed database starter migration only. Do not apply it to production until reviewed and backed up.
+- Visitors upload one photo. Their browser generates a 512-dimensional embedding with ONNX Runtime Web/WASM CPU.
+- The visitor embedding is sent to `/api/public/scan-search`; the original uploaded photo is not sent for matching.
+- Supabase `pgvector` compares the visitor embedding against private embeddings previously generated for active Missing Pet reports and Pet Sightings.
+- Candidate report/sighting photos are not downloaded and re-analyzed during every visitor scan. Result thumbnails still load through the existing public photo proxy.
+- Administrators prepare stored photos from Admin / Moderation → **Scan a Pet · Photo Index** → **Scan all reported photos**.
+- The admin indexer skips records already processed for the current model version. Run it again after new reports or sightings are added.
 
-## Candidate model (not production-approved)
+## Required production setup
 
-`open-noodle/pet-recognition-small`, Apache-2.0, 512-dimensional normalized embeddings. The model card reports benchmark Top-1 identification of 53.5% on its Dogs-World whole-animal test and 91.3% on Cat Individual Images. These are the publisher's reported results, not Pet Alert PH results. Its input contract expects a whole-animal crop, while this lab preserves/letterboxes the selected photo; accuracy may therefore be lower. We need real local tests before deciding if this model is acceptable.
+1. Run `SCAN-A-PET-EMBEDDINGS-STARTER.sql` in Supabase SQL Editor.
+2. Confirm the server-only `SUPABASE_SERVICE_ROLE_KEY` is configured in Vercel. Never expose it through a `NEXT_PUBLIC_` variable.
+3. Deploy this project revision.
+4. Sign in as a Pet Alert PH administrator and run the photo index button. Keep the admin page open until it finishes.
+5. See `SCAN-A-PET-ADMIN-INDEX-SETUP.md` for the full procedure.
 
-Model file URL:
+The admin browser downloads the pinned ONNX model if it is not cached, fetches stored images through the same-origin photo proxy, generates embeddings, and saves batches through an admin-protected API. Only the numerical vectors are stored in `pet_scan_embeddings`; the original photo storage, R2 delivery, Supabase photo backup, and proxy/cache architecture remain unchanged.
 
-`https://huggingface.co/open-noodle/pet-recognition-small/resolve/9dd4c915be29a81b116b3e30eb996c59d0e7ede0/recognition/model.onnx`
+## Model details and limitations
 
-## Local setup
+- Model: `open-noodle/pet-recognition-small`.
+- Pinned commit: `9dd4c915be29a81b116b3e30eb996c59d0e7ede0`.
+- Embedding size: 512 dimensions, normalized.
+- Input: 224×224 with letterboxing and ImageNet normalization.
+- Model file: `https://huggingface.co/open-noodle/pet-recognition-small/resolve/9dd4c915be29a81b116b3e30eb996c59d0e7ede0/recognition/model.onnx`.
+- The model publisher reports benchmark Top-1 identification of 53.5% on its Dogs-World whole-animal test and 91.3% on Cat Individual Images. These are publisher-reported benchmarks, not Pet Alert PH results.
 
-1. Extract the repository ZIP.
-2. Install Node.js LTS and pnpm (the repository has `pnpm-lock.yaml`).
-3. Open a terminal in the extracted project folder.
-4. Run:
+This is still a prototype visual-similarity system, not validated individual-pet identification. Scores are relative similarity values, not probabilities or proof that two photos show the same animal. Different angles, poses, lighting, distance, and image quality can affect results. Validate with local examples before relying on matches for reunions or claims.
 
-   ```bash
-   pnpm install
-   pnpm dev
-   ```
+## Model updates
 
-5. Open `http://localhost:3000/scan-a-pet-lab`.
-6. Select two photos of the same pet (ideally different views), then click **Compare photos on this device**.
-7. The first run downloads the model. Use Wi-Fi if possible. Keep the page open until comparison finishes.
+Embeddings are tied to `PET_SCAN_MODEL_VERSION` in `lib/pet-scan-constants.ts`. If the model or preprocessing changes, update that version and run the admin indexer again. Old-version vectors are not used by the current search function.
 
-The page uses one WASM thread and CPU execution for compatibility. Old/low-memory phones may be slow or unable to load the model. The lab is not linked in the main site navigation and is not a live feature.
+## Historic experimental lab
 
-## What's not implemented yet
-
-- Automatic animal detection/cropping.
-- Embedding generation when missing reports or sightings are submitted.
-- Production embedding storage, migration/rollout, or vector search.
-- The live Scan a Pet results list.
-- Possible-sighting claim workflow and owner verification notifications.
-- Android integration or shared model compatibility testing.
-- Device minimum specification validation.
-
-The SQL starter defines a separate embedding table and a restricted RPC returning active missing-report IDs and similarity scores. It does not alter the existing photo upload, R2, Supabase photo backup, cache, or proxy behavior. Apply database changes only after reviewing them and testing against a non-production Supabase project.
-
-## Test plan for model evaluation
-
-Record at least:
-- Same dog, different photos / angles / lighting.
-- Different dogs with similar colors and breeds.
-- Same cat, different photos.
-- Different cats with similar markings.
-- Photos with multiple animals.
-- Photos where the animal is off-center or far away.
-- Performance on the user's 2GB tablet, 4GB phone, and 6GB+ phone if available.
-
-Do not treat a cosine score as a probability of identity. Matching thresholds must be calibrated on a representative validation set.
+The initial experimental page compared two user-selected photos locally. That prototype is superseded by the indexed report/sighting search described above. The model still runs in the browser, uses one WASM thread and CPU execution, and may be slow or memory-intensive on older phones.
